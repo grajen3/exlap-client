@@ -544,7 +544,26 @@ fn process_packet(pkt: Packet) {
         return;
     }
 
-    // Fragment reassembly
+    // Only the HU's own frames drive the state machine, and — crucially — only
+    // dir=HU frames may enter the shared reassembly buffer. Every HU response is
+    // seen twice: once as dir=HU (ingress from the HU) and again as dir=MD when we
+    // Forward that same frame on toward the phone. For a MULTI-FRAGMENT message the
+    // two streams interleave (HU-f1, MD-f1, HU-f2, MD-f2, …); reassembling both
+    // into one buffer corrupts it → "invalid UTF-8" and mangled multi-frame replies
+    // (e.g. a large <UrlList> on a subscribe-all car). Small single-frame messages
+    // never exposed this. So drop dir=MD here, BEFORE reassembly. Our own echoed
+    // frames come back as dir=HU and are caught by the recently_sent check below.
+    // (Acting on dir=MD would also double-process every message — the dir=MD echo
+    // of the auth Challenge would be misread as a failed auth, racing the real one.)
+    if pkt.proxy_type != ProxyType::HeadUnit {
+        debug_log(&format!(
+            "exlap-hook: ch DATA dir={} (forwarded HU→phone duplicate, dropped before reassembly)",
+            dir
+        ));
+        return;
+    }
+
+    // Fragment reassembly (dir=HU only)
     let is_first = (pkt.packet_flags & FRAME_TYPE_FIRST) != 0;
     let is_last = (pkt.packet_flags & FRAME_TYPE_LAST) != 0;
 
@@ -580,22 +599,6 @@ fn process_packet(pkt: Packet) {
             "exlap-hook: ch DATA dir={} (our own frame echoed back, skipped): {}",
             dir,
             truncate_xml(&xml, 160)
-        ));
-        return;
-    }
-
-    // Only drive the state machine from HU-originated frames. Every HU response
-    // is seen twice: once as dir=HU (ingress from the HU) and again as dir=MD
-    // when we Forward that same frame on toward the phone. Acting on both would
-    // process every message twice — e.g. the dir=MD echo of the auth Challenge
-    // would hit the WaitAuthResponse handler and be misread as a failed auth,
-    // racing ahead of the real dir=HU response. Real ExLAP responses are always
-    // dir=HU (the HU is the server), so ignore the dir=MD duplicates.
-    if pkt.proxy_type != ProxyType::HeadUnit {
-        debug_log(&format!(
-            "exlap-hook: ch DATA dir={} (forwarded HU→phone duplicate, not acted on): {}",
-            dir,
-            truncate_xml(&xml, 120)
         ));
         return;
     }
