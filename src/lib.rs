@@ -319,7 +319,7 @@ impl Guest for ExlapHook {
                 },
                 CustomConfigEntry {
                     name: "exlap_debug".to_string(),
-                    typ: "bool".to_string(),
+                    typ: "boolean".to_string(),
                     description: "Enable verbose debug logging for the ExLAP hook (default false)"
                         .to_string(),
                     default_value: "false".to_string(),
